@@ -2,6 +2,7 @@ package com.limelight.binding.input;
 
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.hardware.BatteryState;
 import android.hardware.Sensor;
@@ -21,6 +22,7 @@ import android.os.CombinedVibration;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -154,6 +156,12 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     private final SnappyInputFilter snappyInputFilter;
 
+    // Rumble through the Bluetooth stack instead of the Android input service (see BluetoothHidRumble).
+    // Non-null only when the user enabled it and the HID host profile can be reached.
+    private final BluetoothHidRumble btHidRumble;
+    private static final int BT_HID_RUMBLE_MAX_FAILURES = 5;
+    private static final int BT_HID_RUMBLE_RETRY_MS = 250;
+
     private short currentControllers, initialControllers;
 
     public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures, PreferenceConfiguration prefConfig) {
@@ -185,6 +193,17 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
         this.sceManager = new SceManager(activityContext);
         this.sceManager.start();
+
+        // The HID host profile proxy binds asynchronously while the stream starts
+        if (prefConfig.enableRumble && prefConfig.btHidRumble) {
+            this.btHidRumble = BluetoothHidRumble.openIfAvailable(activityContext);
+            LimeLog.info("Bluetooth HID rumble: " + (btHidRumble != null ? "binding HID host proxy" :
+                    BluetoothHidRumble.hasPermission(activityContext) ? "unavailable (no Bluetooth or Bluetooth off)" :
+                            "missing " + BluetoothHidRumble.requiredPermission() + " permission"));
+        }
+        else {
+            this.btHidRumble = null;
+        }
 
         int deadzonePercentage = prefConfig.deadzonePercentage;
 
@@ -325,7 +344,11 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
 
         sceManager.stop();
-        backgroundHandlerThread.quit();
+        if (btHidRumble != null) {
+            // Runs after any pending "motors off" report posted by stop()
+            backgroundThreadHandler.post(btHidRumble::close);
+        }
+        backgroundHandlerThread.quitSafely();
     }
 
     public void disableSensors() {
@@ -767,7 +790,23 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         context.hasPaddles = MoonBridge.guessControllerHasPaddles(context.vendorId, context.productId);
         context.hasShare = MoonBridge.guessControllerHasShareButton(context.vendorId, context.productId);
 
-        if (prefConfig.enableDeviceRumble) {
+        if (prefConfig.enableRumble && prefConfig.btHidRumble && context.external && !prefConfig.enableDeviceRumble) {
+            // Never vibrate an external pad through the Android input service in this mode: on affected
+            // TV firmwares that path crashes system_server. A Bluetooth pad with a known report format
+            // rumbles through the Bluetooth stack, anything else stays silent.
+            BluetoothHidRumble.ReportFormat format = BluetoothHidRumble.reportFormatFor(context.vendorId, context.productId);
+            BluetoothDevice btDevice = btHidRumble != null && format != null ? btHidRumble.resolve(dev) : null;
+            if (btDevice != null) {
+                context.btReport = format;
+                context.btDevice = btDevice;
+            }
+            LimeLog.info("Rumble path for " + devName + ": " + (context.btReport != null ?
+                    "bluetooth-hid (" + format.name() + ", " + btHidRumble.lastResolveMethod() + ")" :
+                    "none (" + (btHidRumble == null ? "Bluetooth HID host unavailable" :
+                            format == null ? "unknown pad " + String.format("%04x:%04x", context.vendorId, context.productId) :
+                                    btHidRumble.lastResolveMethod()) + ")"));
+        }
+        else if (prefConfig.enableDeviceRumble) {
             context.vibrator = deviceVibrator;
         } else {
             // Try to use the InputDevice's associated vibrators first
@@ -2230,6 +2269,146 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
     }
 
+    // ---- Rumble through the Bluetooth stack (BluetoothHidRumble) ----
+    //
+    // Host rumble updates arrive at whatever rate the game emits them. Only the latest levels are kept;
+    // the background thread sends at most one HID output report per pad every ReportFormat.minIntervalMs()
+    // and every level change is delivered. sendData() is a blocking binder call into the Bluetooth process,
+    // so it never runs on the caller's thread. Invariant: btRumbleDirty => btRumbleTimerArmed.
+
+    private void requestBtHidRumble(InputDeviceContext ctx) {
+        synchronized (ctx.btRumbleLock) {
+            ctx.btRumbleDirty = true;
+            armBtRumbleTimerLocked(ctx, 0);
+        }
+    }
+
+    // Must be called with ctx.btRumbleLock held. Never re-posts an armed timer.
+    private void armBtRumbleTimerLocked(InputDeviceContext ctx, long delayMs) {
+        if (!ctx.btRumbleTimerArmed) {
+            ctx.btRumbleTimerArmed = true;
+            backgroundThreadHandler.postDelayed(ctx.btRumbleFlushRunnable, delayMs);
+        }
+    }
+
+    // Background thread only
+    private void flushBtHidRumble(InputDeviceContext ctx) {
+        BluetoothHidRumble.ReportFormat format;
+        short low, high, leftTrigger, rightTrigger;
+        synchronized (ctx.btRumbleLock) {
+            ctx.btRumbleTimerArmed = false;
+            format = ctx.btReport;
+            if (!ctx.btRumbleDirty || format == null) {
+                ctx.btRumbleDirty = false;
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            long sinceLastSend = now - ctx.btRumbleSentAtMs;
+            if (sinceLastSend < format.minIntervalMs()) {
+                // Too soon for this pad: keep the request pending and come back for the remainder
+                armBtRumbleTimerLocked(ctx, format.minIntervalMs() - sinceLastSend);
+                return;
+            }
+            low = ctx.lowFreqMotor;
+            high = ctx.highFreqMotor;
+            boolean triggers = format.hasTriggerMotors();
+            leftTrigger = triggers ? ctx.leftTriggerMotor : 0;
+            rightTrigger = triggers ? ctx.rightTriggerMotor : 0;
+            ctx.btRumbleDirty = false;
+            if (!ctx.btForceResend && low == ctx.btSentLowFreqMotor && high == ctx.btSentHighFreqMotor &&
+                    leftTrigger == ctx.btSentLeftTriggerMotor && rightTrigger == ctx.btSentRightTriggerMotor) {
+                // The pad already has these levels
+                return;
+            }
+            ctx.btForceResend = false;
+            ctx.btSentLowFreqMotor = low;
+            ctx.btSentHighFreqMotor = high;
+            ctx.btSentLeftTriggerMotor = leftTrigger;
+            ctx.btSentRightTriggerMotor = rightTrigger;
+            ctx.btRumbleSentAtMs = now;
+        }
+        deliverBtHidRumble(ctx, format, low, high, leftTrigger, rightTrigger, true);
+    }
+
+    // Background thread only
+    private void deliverBtHidRumble(InputDeviceContext ctx, BluetoothHidRumble.ReportFormat format,
+                                    short low, short high, short leftTrigger, short rightTrigger, boolean retry) {
+        BluetoothDevice device = ctx.btDevice;
+        if (btHidRumble == null || device == null || format == null) {
+            return;
+        }
+        if (!btHidRumble.isReady()) {
+            if (btHidRumble.isUnavailable()) {
+                dropBtHidRumble(ctx, "HID host proxy did not bind");
+            }
+            else if (retry && !stopped) {
+                // Still binding: nothing has reached the pad yet, retry shortly
+                retryBtHidRumbleLater(ctx);
+            }
+            return;
+        }
+        // Any send, including a zero, supersedes a pending refresh of an older level
+        final int generation = ++ctx.btSendGeneration;
+        if (!ctx.btPreludeDone) {
+            ctx.btPreludeDone = true;
+            btHidRumble.runPrelude(device, format);
+        }
+        if (btHidRumble.send(device, format.build(low, high, leftTrigger, rightTrigger))) {
+            ctx.btFailures = 0;
+            if (!ctx.btRumbleAnnounced) {
+                ctx.btRumbleAnnounced = true;
+                LimeLog.info("Bluetooth HID rumble active for " + ctx.name + " (" + device.getAddress() + ", " + format.name() + ")");
+            }
+            if (retry) {
+                scheduleBtHidRefresh(ctx, format, generation, low, high, leftTrigger, rightTrigger);
+            }
+        }
+        else if (++ctx.btFailures >= BT_HID_RUMBLE_MAX_FAILURES) {
+            dropBtHidRumble(ctx, BT_HID_RUMBLE_MAX_FAILURES + " consecutive sendData() failures");
+        }
+        else if (retry && !stopped) {
+            retryBtHidRumbleLater(ctx);
+        }
+    }
+
+    // Some pads (Switch) stop their motors unless a running level is repeated: re-send it while it stands.
+    // Cancelled implicitly by the next send (generation bump) or by a newer pending level.
+    private void scheduleBtHidRefresh(final InputDeviceContext ctx, final BluetoothHidRumble.ReportFormat format,
+                                      final int generation, final short low, final short high,
+                                      final short leftTrigger, final short rightTrigger) {
+        int refreshMs = format.refreshIntervalMs();
+        if (refreshMs <= 0 || stopped || (low | high | leftTrigger | rightTrigger) == 0) {
+            return;
+        }
+        backgroundThreadHandler.postDelayed(() -> {
+            if (stopped || ctx.btSendGeneration != generation || ctx.btReport != format) {
+                return;
+            }
+            synchronized (ctx.btRumbleLock) {
+                long now = SystemClock.uptimeMillis();
+                if (ctx.btRumbleDirty || now - ctx.btRumbleSentAtMs < format.minIntervalMs()) {
+                    return;
+                }
+                ctx.btRumbleSentAtMs = now;
+            }
+            deliverBtHidRumble(ctx, format, low, high, leftTrigger, rightTrigger, true);
+        }, refreshMs);
+    }
+
+    // The pad has not received the last values: send the current ones again soon
+    private void retryBtHidRumbleLater(InputDeviceContext ctx) {
+        synchronized (ctx.btRumbleLock) {
+            ctx.btForceResend = true;
+            ctx.btRumbleDirty = true;
+            armBtRumbleTimerLocked(ctx, BT_HID_RUMBLE_RETRY_MS);
+        }
+    }
+
+    private void dropBtHidRumble(InputDeviceContext ctx, String reason) {
+        ctx.btReport = null;
+        LimeLog.warning("Bluetooth HID rumble disabled for " + ctx.name + ": " + reason + "; no rumble for this gamepad");
+    }
+
     public void handleRumble(short controllerNumber, short lowFreqMotor, short highFreqMotor) {
         boolean foundMatchingDevice = false;
         boolean vibrated = false;
@@ -2247,8 +2426,13 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                 deviceContext.lowFreqMotor = lowFreqMotor;
                 deviceContext.highFreqMotor = highFreqMotor;
 
+                // Rumble through the Bluetooth stack, bypassing the Android input service
+                if (deviceContext.btReport != null) {
+                    vibrated = true;
+                    requestBtHidRumble(deviceContext);
+                }
                 // Prefer the documented Android 12 rumble API which can handle dual vibrators on PS/Xbox controllers
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
+                else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
                     vibrated = true;
                     if (deviceContext.quadVibrators) {
                         rumbleQuadVibrators(deviceContext.vibratorManager,
@@ -2311,11 +2495,21 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             return;
         }
 
+        for (int i = 0; i < inputDeviceContexts.size(); i++) {
+            InputDeviceContext deviceContext = inputDeviceContexts.valueAt(i);
+            BluetoothHidRumble.ReportFormat format = deviceContext.btReport;
+            if (deviceContext.controllerNumber == controllerNumber && format != null && format.hasTriggerMotors()) {
+                deviceContext.leftTriggerMotor = leftTrigger;
+                deviceContext.rightTriggerMotor = rightTrigger;
+                requestBtHidRumble(deviceContext);
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             for (int i = 0; i < inputDeviceContexts.size(); i++) {
                 InputDeviceContext deviceContext = inputDeviceContexts.valueAt(i);
 
-                if (deviceContext.controllerNumber == controllerNumber) {
+                if (deviceContext.controllerNumber == controllerNumber && deviceContext.btReport == null) {
                     deviceContext.leftTriggerMotor = leftTrigger;
                     deviceContext.rightTriggerMotor = rightTrigger;
 
@@ -3206,6 +3400,19 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public short lowFreqMotor, highFreqMotor;
         public short leftTriggerMotor, rightTriggerMotor;
 
+        // Rumble through the Bluetooth stack (BluetoothHidRumble); btReport == null means "not on that path"
+        public volatile BluetoothHidRumble.ReportFormat btReport;
+        public BluetoothDevice btDevice;
+        final Object btRumbleLock = new Object();
+        // Guarded by btRumbleLock
+        boolean btRumbleDirty, btRumbleTimerArmed, btForceResend;
+        long btRumbleSentAtMs;
+        short btSentLowFreqMotor, btSentHighFreqMotor, btSentLeftTriggerMotor, btSentRightTriggerMotor;
+        // Background thread only
+        boolean btPreludeDone, btRumbleAnnounced;
+        int btSendGeneration, btFailures;
+        final Runnable btRumbleFlushRunnable = () -> flushBtHidRumble(this);
+
         public SensorManager sensorManager;
         public SensorEventListener gyroListener;
         public short gyroReportRateHz;
@@ -3303,6 +3510,14 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             }
             else if (vibrator != null) {
                 vibrator.cancel();
+            }
+
+            final BluetoothHidRumble.ReportFormat format = btReport;
+            if (format != null) {
+                // Switch the motors off through the same path; queued behind any pending report
+                backgroundThreadHandler.removeCallbacks(btRumbleFlushRunnable);
+                backgroundThreadHandler.post(() -> deliverBtHidRumble(this, format,
+                        (short) 0, (short) 0, (short) 0, (short) 0, false));
             }
 
             backgroundThreadHandler.removeCallbacks(enableSensorRunnable);
@@ -3479,6 +3694,18 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
             // Copy state initialized in reportControllerArrival()
             this.needsClickpadEmulation = oldContext.needsClickpadEmulation;
+
+            // The old context switched the motors off on destroy; carry the running levels over
+            this.lowFreqMotor = oldContext.lowFreqMotor;
+            this.highFreqMotor = oldContext.highFreqMotor;
+            this.leftTriggerMotor = oldContext.leftTriggerMotor;
+            this.rightTriggerMotor = oldContext.rightTriggerMotor;
+            if (this.btReport != null && this.btReport == oldContext.btReport) {
+                this.btPreludeDone = oldContext.btPreludeDone;
+            }
+            if (this.btReport != null) {
+                requestBtHidRumble(this);
+            }
 
             // Re-enable sensors on the new context
             enableSensors();

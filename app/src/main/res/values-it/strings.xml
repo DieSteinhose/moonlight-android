@@ -321,4 +321,7 @@
     <string name="backup_unsupported_pairing">Computer associati (non supportati o incompleti)</string>
     <string name="backup_import_rest">Importa il resto</string>
     <string name="backup_import_rolled_back">Importazione non riuscita, le impostazioni precedenti sono state mantenute: %1$s</string>
+    <string name="title_bt_hid_rumble">Vibrazione via Bluetooth</string>
+    <string name="summary_bt_hid_rumble">Invia la vibrazione ai controller Bluetooth direttamente tramite lo stack Bluetooth invece del servizio di input di Android. Risolve i TV che si riavviano mentre un gioco fa vibrare il controller (alcuni firmware Android TV MediaTek). Richiede il permesso Dispositivi nelle vicinanze. Supportati: Xbox, DualShock 4, DualSense, Switch, 8BitDo, Luna, Stadia; gli altri controller esterni non vibrano finché questa opzione è attiva.</string>
+    <string name="bt_hid_rumble_permission_denied">Senza il permesso Dispositivi nelle vicinanze, la vibrazione via Bluetooth non può raggiungere il controller.</string>
 </resources>

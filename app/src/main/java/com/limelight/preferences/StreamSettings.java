@@ -1265,6 +1265,7 @@ public class StreamSettings extends AppCompatActivity {
         public void onCreatePreferences(Bundle bundle, String s) {
             initializePreferences();
             configureCpuBoostWarning();
+            configureBtHidRumblePermission();
             final Preference gpuPathPref = findPreference("checkbox_gpu_path_mode");
             if (gpuPathPref != null) {
                 gpuPathPref.setOnPreferenceChangeListener((preference, newValue) -> {
@@ -1274,6 +1275,43 @@ public class StreamSettings extends AppCompatActivity {
                 });
             }
 
+        }
+
+        private static final int REQUEST_BT_HID_RUMBLE_PERMISSION = 4711;
+
+        // Rumble via Bluetooth needs BLUETOOTH_CONNECT ("Nearby devices") at runtime on Android 12+.
+        // Ask when the option is switched on, and again on open if it is on but the permission is missing.
+        private void configureBtHidRumblePermission() {
+            final Preference btRumblePref = findPreference(PreferenceConfiguration.BT_HID_RUMBLE_PREF_STRING);
+            if (btRumblePref == null) {
+                return;
+            }
+            btRumblePref.setOnPreferenceChangeListener((preference, newValue) -> {
+                if (Boolean.TRUE.equals(newValue)) {
+                    requestBtHidRumblePermissionIfNeeded();
+                }
+                return true;
+            });
+            if (btRumblePref instanceof CheckBoxPreference && ((CheckBoxPreference) btRumblePref).isChecked()) {
+                requestBtHidRumblePermissionIfNeeded();
+            }
+        }
+
+        private void requestBtHidRumblePermissionIfNeeded() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    !com.limelight.binding.input.BluetoothHidRumble.hasPermission(requireContext())) {
+                requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},
+                        REQUEST_BT_HID_RUMBLE_PERMISSION);
+            }
+        }
+
+        @Override
+        public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+            if (requestCode == REQUEST_BT_HID_RUMBLE_PERMISSION &&
+                    (grantResults.length == 0 || grantResults[0] != PackageManager.PERMISSION_GRANTED)) {
+                Toast.makeText(requireContext(), R.string.bt_hid_rumble_permission_denied, Toast.LENGTH_LONG).show();
+            }
         }
 
         private void configureCpuBoostWarning() {

@@ -534,6 +534,13 @@
         <CheckBoxPreference
             android:defaultValue="false"
             android:dependency="checkbox_enable_rumble"
+            android:key="checkbox_bt_hid_rumble"
+            android:summary="@string/summary_bt_hid_rumble"
+            android:title="@string/title_bt_hid_rumble"
+            app:iconSpaceReserved="false" />
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:dependency="checkbox_enable_rumble"
             android:key="checkbox_vibrate_fallback"
             android:summary="@string/summary_checkbox_vibrate_fallback"
             android:title="@string/title_checkbox_vibrate_fallback"
