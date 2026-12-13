@@ -163,6 +163,7 @@ public class PreferenceConfiguration {
 
     private static final String ENABLE_RUMBLE_PREF_STRING = "checkbox_enable_rumble";
     private static final String PREVENT_PACKET_LOSS_PREF_STRING = "checkbox_prevent_packet_loss";
+    private static final String VIDEO_PACKET_SIZE_PREF_STRING = "list_video_packet_size";
 
     private static final String LIST_ONSCREEN_KEYBOARD_ALIGN_MODE = "list_onscreen_keyboard_align_mode";
 
@@ -282,6 +283,10 @@ public class PreferenceConfiguration {
     private static final boolean DEFAULT_FORCE_MOTION_SENSORS_FALLBACK = false;
     private static final boolean DEFAULT_ENABLE_RUMBLE = true;
     private static final boolean DEFAULT_PREVENT_PACKET_LOSS = false;
+    private static final String DEFAULT_VIDEO_PACKET_SIZE = "auto";
+    // Packet sizes must be a multiple of 16 (FEC block size in moonlight-common-c)
+    private static final int MIN_VIDEO_PACKET_SIZE = 512;
+    private static final int MAX_VIDEO_PACKET_SIZE = 1392;
     private static final boolean DEFAULT_GAMEPAD_ENABLE_BATTERY_REPORT = true;
     private static final boolean DEFAULT_FORCE_QWERTY = true;
     private static final boolean DEFAULT_SEND_META_ON_PHYSICAL_BACK = false;
@@ -482,6 +487,8 @@ public class PreferenceConfiguration {
     public boolean forceMotionSensorsFallbackToDevice;
     public boolean enableRumble;
     public boolean preventPacketLoss;
+    // Max video packet size in bytes; 0 = automatic (1392 on LAN, 1024 remote)
+    public int videoPacketSize;
 
     public boolean rememberZoomPan;
     public float zoomScale;
@@ -762,6 +769,20 @@ public class PreferenceConfiguration {
 
 
 
+
+    // Returns 0 for "auto", otherwise a clamped packet size that is a multiple of 16
+    static int parseVideoPacketSize(String value) {
+        if (value == null || value.equals("auto")) {
+            return 0;
+        }
+        try {
+            int size = Integer.parseInt(value.trim());
+            size = Math.max(MIN_VIDEO_PACKET_SIZE, Math.min(MAX_VIDEO_PACKET_SIZE, size));
+            return size - (size % 16);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
 
     private static int getFramePacingValue(Context context) {
         final SharedPreferences overlay = ProfilesManager.getInstance().getOverlayingSharedPreferences(context);
@@ -1174,6 +1195,7 @@ public class PreferenceConfiguration {
         config.forceMotionSensorsFallbackToDevice = prefs.getBoolean(FORCE_MOTION_SENSORS_FALLBACK_PREF_STRING, DEFAULT_FORCE_MOTION_SENSORS_FALLBACK);
         config.enableRumble = prefs.getBoolean(ENABLE_RUMBLE_PREF_STRING, DEFAULT_ENABLE_RUMBLE);
         config.preventPacketLoss = prefs.getBoolean(PREVENT_PACKET_LOSS_PREF_STRING, DEFAULT_PREVENT_PACKET_LOSS);
+        config.videoPacketSize = parseVideoPacketSize(prefs.getString(VIDEO_PACKET_SIZE_PREF_STRING, DEFAULT_VIDEO_PACKET_SIZE));
         config.snappyInput = prefs.getBoolean(SNAPPY_INPUT_PREF_STRING, DEFAULT_SNAPPY_INPUT);
         config.immediateFrameDelivery = prefs.getBoolean(IMMEDIATE_FRAME_DELIVERY_PREF_STRING, DEFAULT_IMMEDIATE_FRAME_DELIVERY);
         config.asyncDecodeEnabled = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) && prefs.getBoolean(ASYNC_DECODE_ENABLED_PREF_STRING, DEFAULT_ASYNC_DECODE_ENABLED);

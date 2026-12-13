@@ -1207,6 +1207,14 @@
             android:summary="@string/summary_prevent_packet_loss"
             android:title="@string/title_prevent_packet_loss"
             app:iconSpaceReserved="false" />
+        <ListPreference
+            android:defaultValue="auto"
+            android:entries="@array/video_packet_size_names"
+            android:entryValues="@array/video_packet_size_values"
+            android:key="list_video_packet_size"
+            android:summary="@string/summary_video_packet_size"
+            android:title="@string/title_video_packet_size"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory

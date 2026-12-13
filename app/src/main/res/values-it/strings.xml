@@ -321,4 +321,7 @@
     <string name="backup_unsupported_pairing">Computer associati (non supportati o incompleti)</string>
     <string name="backup_import_rest">Importa il resto</string>
     <string name="backup_import_rolled_back">Importazione non riuscita, le impostazioni precedenti sono state mantenute: %1$s</string>
+    <string name="title_video_packet_size">Dimensione pacchetti video</string>
+    <string name="summary_video_packet_size">Dimensione massima dei pacchetti video in byte. Automatico usa 1392 in LAN e 1024 per le connessioni remote. Riducila quando trasmetti tramite una VPN o un tunnel rilevato come LAN ma con MTU più piccola, per evitare la frammentazione IP (scatti/blocchi). Regola pratica: MTU del tunnel meno 44, arrotondata per difetto a un multiplo di 16.</string>
+    <string name="video_packet_size_auto">Automatico</string>
 </resources>

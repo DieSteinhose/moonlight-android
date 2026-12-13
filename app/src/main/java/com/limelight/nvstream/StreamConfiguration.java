@@ -22,6 +22,7 @@ public class StreamConfiguration {
     private boolean enableAdaptiveResolution;
     private boolean playLocalAudio;
     private int maxPacketSize;
+    private boolean maxPacketSizeOverridden;
     private int remote;
     private MoonBridge.AudioConfiguration audioConfiguration;
     private int supportedVideoFormats;
@@ -93,6 +94,14 @@ public class StreamConfiguration {
         
         public StreamConfiguration.Builder setMaxPacketSize(int maxPacketSize) {
             config.maxPacketSize = maxPacketSize;
+            return this;
+        }
+
+        // When set, the configured max packet size is used as-is instead of being
+        // replaced by the automatic LAN/remote packet size heuristic. Useful for
+        // VPN/site-to-site tunnels whose MTU is smaller than the LAN default.
+        public StreamConfiguration.Builder setMaxPacketSizeOverridden(boolean overridden) {
+            config.maxPacketSizeOverridden = overridden;
             return this;
         }
 
@@ -205,6 +214,10 @@ public class StreamConfiguration {
     
     public int getMaxPacketSize() {
         return maxPacketSize;
+    }
+
+    public boolean isMaxPacketSizeOverridden() {
+        return maxPacketSizeOverridden;
     }
 
     public NvApp getApp() {

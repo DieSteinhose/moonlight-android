@@ -127,6 +127,24 @@ public class NvConnection {
         }
     }
 
+    // Mirrors moonlight-common-c's isPrivateNetworkAddress() heuristic, used when the
+    // connection type is still undecided but we must not let common-c adjust the packet size.
+    private int classifyServerAddress() {
+        try {
+            InetAddress addr = resolveServerAddress();
+            byte[] raw = addr.getAddress();
+            boolean isUla = raw.length == 16 && (raw[0] & 0xFE) == 0xFC; // fc00::/7
+            if (addr.isSiteLocalAddress() || addr.isLinkLocalAddress() || isUla) {
+                return StreamConfiguration.STREAM_CFG_LOCAL;
+            }
+            return StreamConfiguration.STREAM_CFG_REMOTE;
+        } catch (IOException e) {
+            e.printStackTrace();
+            // Can't tell; assume remote so streaming optimizations stay conservative
+            return StreamConfiguration.STREAM_CFG_REMOTE;
+        }
+    }
+
     private int detectServerConnectionType() {
         ConnectivityManager connMgr = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -285,9 +303,21 @@ public class NvConnection {
         // We will perform some connection type detection if the caller asked for it
         if (context.streamConfig.getRemote() == StreamConfiguration.STREAM_CFG_AUTO) {
             context.negotiatedRemoteStreaming = detectServerConnectionType();
-            context.negotiatedPacketSize =
-                    context.negotiatedRemoteStreaming == StreamConfiguration.STREAM_CFG_REMOTE ?
-                            1024 : context.streamConfig.getMaxPacketSize();
+            if (context.streamConfig.isMaxPacketSizeOverridden()) {
+                // The user picked a fixed packet size. moonlight-common-c would still cap it
+                // to 1024/1184 bytes if we left the connection type as AUTO and the address
+                // turned out to be public, so resolve AUTO here using the same heuristic.
+                if (context.negotiatedRemoteStreaming == StreamConfiguration.STREAM_CFG_AUTO) {
+                    context.negotiatedRemoteStreaming = classifyServerAddress();
+                }
+                context.negotiatedPacketSize = context.streamConfig.getMaxPacketSize();
+                LimeLog.info("Using user-selected video packet size: " + context.negotiatedPacketSize);
+            }
+            else {
+                context.negotiatedPacketSize =
+                        context.negotiatedRemoteStreaming == StreamConfiguration.STREAM_CFG_REMOTE ?
+                                1024 : context.streamConfig.getMaxPacketSize();
+            }
         }
         else {
             context.negotiatedRemoteStreaming = context.streamConfig.getRemote();

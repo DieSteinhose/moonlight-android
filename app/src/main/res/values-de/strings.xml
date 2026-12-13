@@ -337,4 +337,7 @@
     <string name="backup_unsupported_pairing">Gekoppelte Computer (nicht unterstützt oder unvollständig)</string>
     <string name="backup_import_rest">Rest importieren</string>
     <string name="backup_import_rolled_back">Import fehlgeschlagen, die bisherigen Einstellungen wurden beibehalten: %1$s</string>
+    <string name="title_video_packet_size">Videopaketgröße</string>
+    <string name="summary_video_packet_size">Maximale Größe der Videopakete in Byte. Automatisch nutzt 1392 im LAN und 1024 bei Remote-Verbindungen. Verringern, wenn über ein VPN bzw. einen Tunnel gestreamt wird, der als LAN erkannt wird, aber eine kleinere MTU hat, um IP-Fragmentierung (Ruckler/Freezes) zu vermeiden. Faustregel: Tunnel-MTU minus 44, abgerundet auf ein Vielfaches von 16.</string>
+    <string name="video_packet_size_auto">Automatisch</string>
 </resources>

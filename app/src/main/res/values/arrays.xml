@@ -138,6 +138,49 @@
         <item>gpu-raw</item>
     </string-array>
 
+    <string-array name="video_packet_size_names">
+        <item>@string/video_packet_size_auto</item>
+        <item>1392</item>
+        <item>1376</item>
+        <item>1360</item>
+        <item>1344</item>
+        <item>1328</item>
+        <item>1312</item>
+        <item>1296</item>
+        <item>1280</item>
+        <item>1248</item>
+        <item>1200</item>
+        <item>1152</item>
+        <item>1104</item>
+        <item>1024</item>
+        <item>960</item>
+        <item>896</item>
+        <item>768</item>
+        <item>640</item>
+        <item>512</item>
+    </string-array>
+    <string-array name="video_packet_size_values" translatable="false">
+        <item>auto</item>
+        <item>1392</item>
+        <item>1376</item>
+        <item>1360</item>
+        <item>1344</item>
+        <item>1328</item>
+        <item>1312</item>
+        <item>1296</item>
+        <item>1280</item>
+        <item>1248</item>
+        <item>1200</item>
+        <item>1152</item>
+        <item>1104</item>
+        <item>1024</item>
+        <item>960</item>
+        <item>896</item>
+        <item>768</item>
+        <item>640</item>
+        <item>512</item>
+    </string-array>
+
     <string-array name="analog_scrolling_names">
         <item>@string/analogscroll_none</item>
         <item>@string/analogscroll_right</item>
