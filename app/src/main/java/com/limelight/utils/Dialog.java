@@ -64,6 +64,7 @@ public class Dialog implements Runnable {
             return;
 
         alert = new AlertDialog.Builder(activity).create();
+        GamepadKeyFallback.install(alert);
 
         alert.setTitle(title);
         alert.setMessage(message);

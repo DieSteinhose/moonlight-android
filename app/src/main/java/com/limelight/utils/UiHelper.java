@@ -246,6 +246,7 @@ public class UiHelper {
             builder.setNegativeButton(btnNoText, dialogClickListener);
         }
         AlertDialog dialog = builder.create();
+        GamepadKeyFallback.install(dialog);
         dialog.show();
         ((TextView)dialog.findViewById(android.R.id.message)).setMovementMethod(LinkMovementMethod.getInstance());
     }
